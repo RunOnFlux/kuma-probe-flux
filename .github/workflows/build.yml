@@ -1,0 +1,55 @@
+name: Test, build and publish
+
+# Publishing :latest reaches running apps: FluxOS checks every app's tag every six hours and
+# soft-redeploys onto a new image. So the image is tested against a real Uptime Kuma before it is
+# pushed, and only main publishes: a pull request, or a manual run on another branch, only tests.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: runonflux/kuma-probe-flux
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Version is a version
+        run: grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' VERSION
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Version
+        run: echo "VERSION=$(tr -d '[:space:]' <VERSION)" >>"$GITHUB_ENV"
+      - name: Build
+        run: |
+          docker build -t kuma-probe-flux:ci \
+            --build-arg FLUX_IMAGE_VERSION="${VERSION}" \
+            --build-arg REVISION="${{ github.sha }}" .
+      - name: Image test (real Uptime Kuma 2, helper, probe, refused impostor)
+        run: bash tests/image-test.sh kuma-probe-flux:ci
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Push the tested image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          for t in latest "${VERSION}"; do
+            docker tag kuma-probe-flux:ci "${IMAGE_NAME}:${t}"
+            docker push "${IMAGE_NAME}:${t}"
+          done
