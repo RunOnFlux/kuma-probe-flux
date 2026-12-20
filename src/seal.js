@@ -5,12 +5,39 @@
  * its own (ECDH → HKDF-SHA256 → AES-256-GCM). Only the holder of the probe's private key opens it.
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 
 const INFO = Buffer.from('kuma-probe/register/v1');
 
+const pubOf = (privateKey) => crypto.createPublicKey(privateKey).export({ type: 'spki', format: 'der' }).toString('base64');
+
 export function newKeyPair() {
-  const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
-  return { privateKey, pub: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') };
+  const { privateKey } = crypto.generateKeyPairSync('x25519');
+  return { privateKey, pub: pubOf(privateKey) };
+}
+
+/**
+ * The probe's key pair, kept in a file so it outlives the container's process. FluxOS restarts an
+ * app's containers when its node's IP changes, and the same key is how the helper knows the probe
+ * it had under the old address. `files` in order of preference: the app's own volume (/data,
+ * kept even when the container is made anew) and then the container's /tmp (kept by a restart).
+ * The first that holds a key is used; a new key goes to the first that can be written. None
+ * writable only costs that: the key lives in memory, as before.
+ */
+export function keyPairAt(files) {
+  const list = [].concat(files).filter(Boolean);
+  for (const file of list) {
+    try {
+      const privateKey = crypto.createPrivateKey(fs.readFileSync(file, 'utf8'));
+      if (privateKey.asymmetricKeyType === 'x25519') return { privateKey, pub: pubOf(privateKey) };
+    } catch { /* none here, or not a key */ }
+  }
+  const keys = newKeyPair();
+  const pem = keys.privateKey.export({ type: 'pkcs8', format: 'pem' });
+  for (const file of list) {
+    try { fs.writeFileSync(file, pem, { mode: 0o600 }); break; } catch { /* the next one */ }
+  }
+  return keys;
 }
 
 const importPub = (b64) => crypto.createPublicKey({ key: Buffer.from(String(b64), 'base64'), format: 'der', type: 'spki' });

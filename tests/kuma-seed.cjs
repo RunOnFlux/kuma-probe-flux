@@ -10,8 +10,8 @@ const base = {
 let started = false;
 const go = async () => {
   if (started) return; started = true;
-  const st = await call('setup', 'admin', 'Ci-Passw0rd!');
-  const lg = await call('login', { username: 'admin', password: 'Ci-Passw0rd!', token: '' });
+  const st = await call('setup', 'admin', process.env.KUMA_TEST_PASS);
+  const lg = await call('login', { username: 'admin', password: process.env.KUMA_TEST_PASS, token: '' });
   const a = await call('add', { ...base, name: 'Site', url: 'http://ci-target/' });
   const b = await call('add', { ...base, name: 'Admin', url: 'http://ci-target/admin', authMethod: 'basic', basic_auth_user: 'u', basic_auth_pass: 'p' });
   console.log('seed', st.ok, lg.ok, a.ok, b.ok);
